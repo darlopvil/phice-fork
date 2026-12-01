@@ -72,6 +72,8 @@
             {%- endif %}
             {% if feed.is_private %}
                 <span class="card centered">{{ icon("lock") }} The content is private.</span>
+            {% elif feed.posts_closed %}
+                <span class="card centered">{{ icon("lock") }} Facebook isn't showing this profile's posts to logged-out visitors from this server right now. Try again later.</span>
             {% elif feed.posts %}
                 {% for i in feed.posts %}
                     {{ Post(i, expanded=get_user_settings().expand) }}

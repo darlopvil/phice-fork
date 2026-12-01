@@ -159,6 +159,7 @@ class Feed:
     is_group: bool = False
     is_private: bool = False
     page_id: str | None = None  # the Page behind a profile, if it is one
+    posts_closed: bool = False  # Facebook refused the timeline to this logged-out visitor
     info: list[dict[str, str | None]] = field(default_factory=list)
     posts: list[Post] = field(default_factory=list)
     media: list[AlbumItem] = field(default_factory=list)

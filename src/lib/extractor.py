@@ -127,12 +127,12 @@ def get_profile(username: str, cursor: str | None = None, *, proxy: str | None =
             except ResponseError as e:
                 if e.code != API_ERROR_CODES["rate_limit"]:
                     raise
-                cached_header = MISS  # fall back to the full fetch, which can scrape the HTML
+                posts_feed = api.query_from_html(f"profile.php?id={user_id}").get("ProfileCometTimelineFeedQuery")
         if cached_header is not MISS:
-            feed = replace(cast("Feed", cached_header), posts=[])
+            feed = replace(cast("Feed", cached_header), posts=[], posts_closed=first_page and posts_feed is None)
         else:
             feed, posts_feed, _ = _fetch_profile_header(api, user_id)
-            HEADERS.set(("profile", user_id), replace(feed, posts=[]), HEADER_TTL)
+            HEADERS.set(("profile", user_id), replace(feed, posts=[], posts_closed=False), HEADER_TTL)
 
         if first_page and posts_feed is not None:
             _add_timeline_page(feed, scroll, posts_feed)
@@ -416,6 +416,18 @@ def get_profile_events(
     return _cache_page(page_key, (feed, scroll), scroll)
 
 
+def _unless_rate_limited(future: Future[list[JSON]] | None) -> list[JSON] | None:
+    """A query's result, or None when Facebook rate-limits it, which is also how it closes one to logged-out visitors."""
+    if future is None:
+        return None
+    try:
+        return future.result()
+    except ResponseError as e:
+        if e.code != API_ERROR_CODES["rate_limit"]:
+            raise
+        return None
+
+
 def _fetch_profile_header(
     api: Api, user_id: str, extra: Callable[[], JSON | None] | None = None, *, with_timeline: bool = True
 ) -> tuple[Feed, list[JSON] | None, JSON | None]:
@@ -424,9 +436,6 @@ def _fetch_profile_header(
     Its queries, and the extra one a tab may pass, don't depend on each other, so they go out at once,
     as a browser's would: the slowest one sets the time instead of their sum.
     """
-    header_query: list[JSON]
-    side_query: list[JSON]
-    posts_query: list[JSON] | None = None
     extra_data: JSON | None = None
     with ThreadPoolExecutor(max_workers=4) as pool:
         extra_future: Future[JSON | None] | None = pool.submit(extra) if extra else None
@@ -435,25 +444,25 @@ def _fetch_profile_header(
         posts_future: Future[list[JSON]] | None = (
             pool.submit(api.ProfileCometTimelineFeedRefetchQuery, user_id, None) if with_timeline else None
         )
-        try:
-            header_query = header_future.result()
-            side_query = side_future.result()
-            posts_query = posts_future.result() if posts_future is not None else None
-        except ResponseError as e:
-            if e.code != API_ERROR_CODES["rate_limit"]:
-                raise
-            html_query = api.query_from_html(f"profile.php?id={user_id}")
-            if not html_query:
-                raise
-
-            header_query = html_query["ProfileCometHeaderQuery"]
-            side_query = html_query["ProfilePlusCometLoggedOutRootQuery"]
-            posts_query = html_query["ProfileCometTimelineFeedQuery"]
+        header_query: list[JSON] | None = _unless_rate_limited(header_future)
+        side_query: list[JSON] | None = _unless_rate_limited(side_future)
+        posts_query: list[JSON] | None = _unless_rate_limited(posts_future)
+        if header_query is None or side_query is None or (with_timeline and posts_query is None):
+            # The profile's HTML may carry what the queries refused. When Facebook won't show the profile
+            # to this visitor at all, it redirects to the login page and carries none of it.
+            html_query: dict[str, list[JSON]] = api.query_from_html(f"profile.php?id={user_id}")
+            header_query = header_query or html_query.get("ProfileCometHeaderQuery")
+            side_query = side_query or html_query.get("ProfilePlusCometLoggedOutRootQuery")
+            if with_timeline:
+                posts_query = posts_query or html_query.get("ProfileCometTimelineFeedQuery")
         if extra_future is not None:
             extra_data = extra_future.result()
 
+    if header_query is None:
+        raise ResponseError("ProfileCometHeaderQuery: Rate limit exceeded", code=API_ERROR_CODES["rate_limit"])
     header: JSON = header_query[0]["data"]["user"]["profile_header_renderer"]["user"]
-    side: JSON = side_query[-1]["data"]["profile_tile_sections"]["edges"][0]["node"]
+    # Without the intro there is no description (unless the timeline has it) and no links.
+    side: JSON = side_query[-1]["data"]["profile_tile_sections"]["edges"][0]["node"] if side_query else {}
     posts_feed: list[JSON] | None = posts_query
 
     feed = Feed(
@@ -461,6 +470,7 @@ def _fetch_profile_header(
         token=user_id if header["url"].startswith("https://www.facebook.com/people/") else urlbasename(header["url"]),
         name=header["name"],
         verified=header["show_verified_badge_on_profile"],
+        posts_closed=with_timeline and posts_feed is None,
     )
 
     if private := header["wem_private_sharing_bundle"]["private_sharing_control_model_for_user"]:
@@ -500,10 +510,10 @@ def _fetch_profile_header(
     # A Page's description is the status text of its intro (the page HTML also carries it elsewhere).
     fallback_page: JSON = posts_user.get("delegate_page") or {}
     best_description: JSON = fallback_page.get("best_description") or {}
-    if description := _profile_status(side) or best_description.get("text"):
+    if description := (_profile_status(side) if side else None) or best_description.get("text"):
         feed.description = description
 
-    if side["profile_tile_section_type"] == "INTRO":
+    if side.get("profile_tile_section_type") == "INTRO":
         for i in side["profile_tile_views"]["nodes"][1]["view_style_renderer"]["view"]["profile_tile_items"]["nodes"]:
             item: dict[str, str | None] = {"text": None, "url": None, "type": None, "network": None}
             renderer: JSON = i["node"]["timeline_context_item"]["renderer"]
