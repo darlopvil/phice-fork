@@ -64,6 +64,7 @@ What Facebook keeps for logged-in users is not available: see [Won't fix](#wont-
 - Outdated Facebook query ids with no way to refresh them, responses rejected when only some fields failed, and posts with a single photo failing ([#11](https://github.com/darlopvil/phice-fork/issues/11)).
 - Photos uploaded without a post failing to open ([#16](https://github.com/darlopvil/phice-fork/issues/16)).
 - The first page of every profile coming from a slower fallback that downloads the whole Facebook page, because the query behind it stopped answering logged-out visitors ([#22](https://github.com/darlopvil/phice-fork/issues/22)).
+- `fetch_data.py` replacing provider values it couldn't read with false, which broke groups ([#29](https://github.com/darlopvil/phice-fork/issues/29)).
 - Profiles failing with an error when Facebook refuses their intro or posts to logged-out visitors: they show what Facebook still gives, and say the posts aren't available ([#28](https://github.com/darlopvil/phice-fork/issues/28)).
 - Posts failing to open when a comment has a video ([#25](https://github.com/darlopvil/phice-fork/issues/25)).
 - Images in comments stretched to half the page and blurry: they are shown at the size Facebook shows them ([#26](https://github.com/darlopvil/phice-fork/issues/26)).
@@ -175,7 +176,7 @@ docker compose run --rm --build --no-deps --user "$(id -u):$(id -g)" \
 docker compose up -d --build
 ```
 
-The script loads a handful of public Facebook pages and their scripts (each script only once), so run it only when needed. Provider variables get the value Facebook's own provider modules return for a logged-out visitor, and none is ever removed, since queries that keep an older id may still need them. A query whose id can't be found keeps its current one. Before writing, the new data is checked with a few real queries (a profile, a post with comments, a photo post, a search, a group, an event and a profile's photos, videos, events and reels), and nothing is written if any of them fails. Facebook serves a different set of scripts on each load, so a pass can miss some definitions: `--save-dump DIR` keeps what was downloaded and `--from-dump DIR` reads it back instead of contacting Facebook.
+The script loads a handful of public Facebook pages and their scripts (each script only once), so run it only when needed. Provider variables get the value Facebook's own provider modules return for a logged-out visitor; one whose module the script can't read keeps its current value, and is listed with what it returns. None is ever removed, since queries that keep an older id may still need them. A query whose id can't be found keeps its current one. Before writing, the new data is checked with a few real queries (a profile, a post with comments, a photo post, a search, a group, an event and a profile's photos, videos, events and reels), and nothing is written if any of them fails. Facebook serves a different set of scripts on each load, so a pass can miss some definitions: `--save-dump DIR` keeps what was downloaded and `--from-dump DIR` reads it back instead of contacting Facebook.
 
 ## License
 

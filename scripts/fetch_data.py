@@ -100,13 +100,19 @@ PAUSE: float = 1.0  # between page loads, to stay gentle with Facebook
 type Value = bool | int | str
 
 
-def provider_value(body: str, gatekeepers: dict[str, bool], configs: dict[str, dict[str, object]]) -> Value:
+def provider_expr(body: str) -> str:
+    """The expression a provider module returns."""
+    return (body.split("return", 1)[1] if "return" in body else body).split("}", 1)[0].strip().rstrip(";")
+
+
+def provider_value(body: str, gatekeepers: dict[str, bool], configs: dict[str, dict[str, object]]) -> Value | None:
     """Value a Relay provider module returns for a logged-out visitor, read from its source.
 
-    Providers are tiny modules: a constant, a gatekeeper check (whose value Facebook embeds in
-    the page), a ternary picking a string or a number, or a config flag. Anything else is false.
+    Providers are tiny modules: a constant (boolean, number or string), a gatekeeper check (whose
+    value Facebook embeds in the page), a ternary picking a string or a number, or a config value.
+    None for anything else: a guess would replace a value that works.
     """
-    expr: str = (body.split("return", 1)[1] if "return" in body else body).split("}", 1)[0].strip().rstrip(";")
+    expr: str = provider_expr(body)
     gk_call: re.Match[str] | None = GK_CALL_RE.search(expr)
     gk: bool = bool(gk_call and gatekeepers.get(gk_call.group(1)))
     if "," in expr and expr.endswith("!0"):
@@ -117,13 +123,18 @@ def provider_value(body: str, gatekeepers: dict[str, bool], configs: dict[str, d
         return int(choice.group(1) if gk else choice.group(2))
     if expr in ("!0", "!1"):
         return expr == "!0"
+    if re.fullmatch(r"-?\d+", expr):
+        return int(expr)
+    if literal := re.fullmatch(r'"(\w*)"', expr):
+        return literal.group(1)
     if expr.startswith('!r("gkx")'):
         return not gk
     if gk_call:
         return gk
     if config := re.search(r'r\("(\w+)"\)\.(\w+)', expr):
-        return bool(configs.get(config.group(1), {}).get(config.group(2), False))
-    return False
+        value: object = configs.get(config.group(1), {}).get(config.group(2), False)
+        return value if isinstance(value, bool | int | str) else bool(value)
+    return None
 
 
 def download(client: httpx.Client, save_to: Path | None) -> Iterator[tuple[str, str]]:
@@ -181,13 +192,19 @@ def collect(sources: Iterator[tuple[str, str]]) -> tuple[dict[str, int], dict[st
         modules.update(PROVIDER_MODULE_RE.findall(text))
 
     # Facebook doesn't serve the same scripts on every load, so a provider can be used by a query
-    # whose definition wasn't downloaded this time: it is still returned, without a value.
-    providers: dict[str, Value] = {
-        f"{PROVIDER_PREFIX}{name}relayprovider": provider_value(modules[name], gatekeepers, configs)
-        for name in sorted(used)
-        if name in modules
-    }
-    unknown: set[str] = {f"{PROVIDER_PREFIX}{name}relayprovider" for name in used if name not in modules}
+    # whose definition wasn't downloaded this time: it is still returned, without a value. So is one
+    # whose definition can't be read, and those are listed so the reader can be taught their shape.
+    providers: dict[str, Value] = {}
+    unreadable: list[str] = []
+    for name in sorted(used & modules.keys()):
+        value: Value | None = provider_value(modules[name], gatekeepers, configs)
+        if value is None:
+            unreadable.append(f"{name}: {provider_expr(modules[name])[:120]}")
+        else:
+            providers[f"{PROVIDER_PREFIX}{name}relayprovider"] = value
+    if unreadable:
+        print("Provider definitions not understood, current values kept:", *unreadable, sep="\n  ", file=sys.stderr)
+    unknown: set[str] = {f"{PROVIDER_PREFIX}{name}relayprovider" for name in used} - providers.keys()
     print(f"  {len(used)} provider variables seen, {len(providers)} with a known value", file=sys.stderr)
     return doc_ids, providers, unknown
 
