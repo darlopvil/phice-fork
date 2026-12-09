@@ -46,7 +46,7 @@ Phice answers the same paths as facebook.com, so replacing the host of a Faceboo
 | Post | `/<author>/posts/<id>`, `/<author>/videos/<id>`, `/reel/<id>`, `/photo?fbid=<id>`, `/photo.php?fbid=<id>`, `/permalink.php?story_fbid=<id>`, `/story.php?story_fbid=<id>`, `/watch?v=<id>` |
 | Group | `/groups/<group>`, `/groups/<group>/posts/<id>`, `/groups/<group>/permalink/<id>` |
 | Embed | `/plugins/post.php?href=<post URL>`, `/plugins/video.php?href=<video URL>` |
-| Other | `/media/set?set=<album>`, `/events/<id>`, `/search`, `/share/<...>` |
+| Other | `/media/set?set=<album>`, `/events/<id>`, `/search`, `/share/<...>`, `/robots.txt` (keeps crawlers out) |
 
 What Facebook keeps for logged-in users is not available: see [Won't fix](#wont-fix).
 
@@ -64,6 +64,7 @@ What Facebook keeps for logged-in users is not available: see [Won't fix](#wont-
 - Outdated Facebook query ids with no way to refresh them, responses rejected when only some fields failed, and posts with a single photo failing ([#11](https://github.com/darlopvil/phice-fork/issues/11)).
 - Photos uploaded without a post failing to open ([#16](https://github.com/darlopvil/phice-fork/issues/16)).
 - The first page of every profile coming from a slower fallback that downloads the whole Facebook page, because the query behind it stopped answering logged-out visitors ([#22](https://github.com/darlopvil/phice-fork/issues/22)).
+- Scanner paths (`/www.zip`, `/.env`…) and `/robots.txt` each costing a request to Facebook: only paths that can be a username are looked up, and `/robots.txt` keeps crawlers out ([#30](https://github.com/darlopvil/phice-fork/issues/30)).
 - `fetch_data.py` replacing provider values it couldn't read with false, which broke groups ([#29](https://github.com/darlopvil/phice-fork/issues/29)).
 - Profiles failing with an error when Facebook refuses their intro or posts to logged-out visitors: they show what Facebook still gives, and say the posts aren't available ([#28](https://github.com/darlopvil/phice-fork/issues/28)).
 - Posts failing to open when a comment has a video ([#25](https://github.com/darlopvil/phice-fork/issues/25)).

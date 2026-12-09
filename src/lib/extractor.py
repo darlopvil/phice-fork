@@ -1,5 +1,6 @@
 import functools
 import logging
+import re
 from collections import defaultdict
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -92,7 +93,21 @@ def _route(api: Api, path: str) -> tuple[JSON | None, str | None]:
     return route, route_type
 
 
+# Facebook usernames are letters, digits, dots and hyphens, and never end in a file extension. Any
+# other /<username> is a scanner or a stray request: asking Facebook about it only spends the
+# standing of this server's IP, which Facebook judges by how it behaves.
+USERNAME_RE: re.Pattern[str] = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+FILE_PATH_RE: re.Pattern[str] = re.compile(
+    r".*\.(zip|rar|7z|gz|tgz|tar|bz2|xz|sql|bak|old|orig|backup|swp|log|env|txt|xml|json|ya?ml|ini|conf|cfg"
+    r"|config|php[0-9]?|phtml|aspx?|ashx|jsp|cgi|pl|sh|py|rb|js|css|map|html?|db|sqlite3?|mdb|ds_store"
+    r"|key|pem|crt|p12|pfx|git|svn|ico|png|jpe?g|gif|svg|webp|woff2?|action)",
+    re.IGNORECASE,
+)
+
+
 def _user_id(api: Api, username: str) -> str:
+    if not USERNAME_RE.fullmatch(username) or FILE_PATH_RE.fullmatch(username):
+        raise NotFoundError(f"Profile {username} not found")
     route, route_type = _route(api, username)
     if not route or route_type != "profile":
         raise NotFoundError(f"Profile {username} not found")
